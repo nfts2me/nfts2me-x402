@@ -20,13 +20,33 @@ export const ABI_CHECKS = [
 ] as const;
 
 /**
- * Único tipo de mint que soporta x402. El handler usa las funciones del forwarder que llaman a
- * `mintTo(address,uint256)`, que solo existe en las colecciones secuenciales. En las demás (RANDOM, SPECIFY,
- * CUSTOM_URI) esa llamada cae en el `fallback` de la colección, que devuelve éxito sin mintear. Con los
+ * Tipos de mint que soporta x402.
+ *
+ * - SEQUENTIAL: el forwarder llama a `mintTo(address,uint256)`, que solo existe en estas colecciones.
+ * - RANDOM: el handler usa las funciones `*Custom` del forwarder con `mintRandomTo(address,uint256)`.
+ * - SPECIFY y CUSTOM_URI no se soportan: necesitan datos que la URL no lleva (IDs, CID del metadata).
+ *
+ * En una colección no secuencial, `mintTo` cae en el `fallback`, que devuelve éxito sin mintear. Con los
  * forwarders 2204/2205 se cobraba sin entregar el NFT; desde 2206/2207 el forwarder revierte
- * (`MintNotDelivered`), pero se rechaza antes para no pedir una firma que va a fallar.
+ * (`MintNotDelivered`). Los tipos no soportados se rechazan antes, para no pedir una firma que va a fallar.
  */
 export const SEQUENTIAL_MINTING_TYPE = 0;
+export const RANDOM_MINTING_TYPE = 1;
+
+export function isSupportedMintingType(mintingType: number): boolean {
+    return mintingType === SEQUENTIAL_MINTING_TYPE || mintingType === RANDOM_MINTING_TYPE;
+}
+
+/**
+ * Máximo de NFTs por petición en colecciones RANDOM. A diferencia de las secuenciales (721A, mint por lotes),
+ * cada NFT se mintea por separado: unas 25.000 gas por NFT (medido en un fork de Base Sepolia, 2026-11-30),
+ * que paga la wallet del gateway. 100 NFTs son unos 2,7 M de gas.
+ */
+export const MAX_RANDOM_MINT_AMOUNT = 100n;
+
+export function randomMintAmountLimitMessage(): string {
+    return `This collection uses random minting: you can mint up to ${MAX_RANDOM_MINT_AMOUNT} NFTs per x402 payment.`;
+}
 
 const MINTING_TYPE_NAMES: Record<number, string> = {
     0: "sequential",
@@ -40,7 +60,7 @@ export function describeMintingType(mintingType: number): string {
 }
 
 export function unsupportedMintingTypeMessage(mintingType: number): string {
-    return `This collection uses ${describeMintingType(mintingType)} minting, which x402 does not support yet. Only collections with sequential minting can be minted through x402.`;
+    return `This collection uses ${describeMintingType(mintingType)} minting, which x402 does not support yet. Only collections with sequential or random minting can be minted through x402.`;
 }
 
 type MulticallResult<T> =

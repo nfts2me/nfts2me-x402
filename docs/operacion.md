@@ -72,6 +72,9 @@ Son colecciones baratas con el mint abierto a fecha 2026-11-04, para probar tras
 | Arc | ~0,10 USDC | `mintWithAuthorizationNativeUSDC` | `https://x402.nfts2me.com/x402mint/5042/0x5C3f650120aba32D2c0F2bE6Dbeb048210C98564/1` |
 | Base Sepolia | 0,01 USDC | USDC (`mintWithAuthorization`) | `https://x402.nfts2me.com/x402mint/84532/0xB2aeC85ba3A4ac509879AE4f7d9FFC5E297818D3/1` |
 | Base Sepolia | ~0,19 USDC | nativo, con swap | `https://x402.nfts2me.com/x402mint/84532/0x2FD835d067Be70A4FE25D2A41E45121eae924989/1` |
+| Base Sepolia | ~0,0003 USDC | **RANDOM**, nativo, con swap (`mintWithAuthorizationNativeCustom` + `mintRandomTo`). Solo 5 NFTs. | `https://x402.nfts2me.com/x402mint/84532/0xF8E4d34629c0B3cC156Ca57889C443d5b6A32CE4/1` |
+| Base Sepolia | precio alto en testnet (~15 USDC) | **RANDOM**, nativo, con swap. 81 NFTs. | `https://x402.nfts2me.com/x402mint/84532/0xFE7f0699e2FCbB82b271598fBB98c6D3a7f83f50/1` |
+| Base Sepolia | — | **SPECIFY**: tiene que dar 400. | `https://x402.nfts2me.com/x402mint/84532/0xfFB24E46B7b0273b4e0C3da7dFB2a39a7cD45dd2/1` |
 
 Base mainnet no tiene colección de prueba fija: la más barata cobraba ~0,24 USDC y recorre el mismo camino que Polygon.
 

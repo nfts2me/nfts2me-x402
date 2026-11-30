@@ -8,7 +8,8 @@ import { getMintingPageLogoAndName } from "../../../../../lib/supabase";
 import { withX402VerifyOnly, VerifyOnlyContext, PaymentAuthorization } from "../../../../../lib/withX402VerifyOnly";
 import { createPaywall } from '@x402/paywall';
 import { evmPaywall } from '@x402/paywall/evm';
-import { readMintContractDataWithMulticall, getUsdcAddress, getWETHUSDCPoolAddress, SEQUENTIAL_MINTING_TYPE, unsupportedMintingTypeMessage } from "../../../../../lib/mintContractReads";
+import { readMintContractDataWithMulticall, getUsdcAddress, getWETHUSDCPoolAddress, RANDOM_MINTING_TYPE, MAX_RANDOM_MINT_AMOUNT, isSupportedMintingType, randomMintAmountLimitMessage, unsupportedMintingTypeMessage } from "../../../../../lib/mintContractReads";
+import { encodeRandomMintCalldata, toCustomFunctionName, withCustomMintFunctions } from "../../../../../lib/forwarderMintCall";
 // import { facilitator } from "@coinbase/x402";
 import { FORWARDER_CONTRACT_ADDRESSES, SUPPORTED_CHAINS, USDC_EIP712, isNativeUsdcChain, isTestnet, nativeUsdcToErc20Amount, usesSelfFacilitator } from "../../../../../lib/networks";
 import { getVerifyOnlyFacilitatorClient } from "../../../../../lib/facilitator/verifyOnlyFacilitator";
@@ -117,7 +118,7 @@ const handler = async (
     chain: Chain,
     contractAddress: string,
     amountStr: string,
-    contractData: { protocolFee: bigint; erc20PaymentAddress: `0x${string}`; mintFee: bigint; quoteForOneEth: bigint }
+    contractData: { protocolFee: bigint; erc20PaymentAddress: `0x${string}`; mintFee: bigint; quoteForOneEth: bigint; mintingType: number | null }
 ): Promise<NextResponse<VerifyOnlyResponse>> => {
     let functionName: string | undefined;
     let args: unknown;
@@ -375,13 +376,26 @@ const handler = async (
             throw new Error("Invalid payment configuration");
         }
 
-        functionName = resolvedFunctionName;
+        // Colecciones RANDOM: no tienen mintTo, así que se usa la gemela `*Custom` de la misma función del
+        // forwarder, con los mismos argumentos y, al final, el calldata de mintRandomTo(to, n). El cobro y
+        // el precio no cambian; el forwarder comprueba que `to` recibe `n` NFTs (MintNotDelivered si no).
+        let callFunctionName: string = resolvedFunctionName;
+        if (contractData.mintingType === RANDOM_MINTING_TYPE) {
+            logDev("Random minting collection: using the Custom forwarder function with mintRandomTo");
+            callFunctionName = toCustomFunctionName(resolvedFunctionName);
+            resolvedArgs = [...resolvedArgs, encodeRandomMintCalldata(to, amount)];
+        } else if (contractData.mintingType !== null && !isSupportedMintingType(contractData.mintingType)) {
+            // No debería llegar aquí: el GET ya responde 400 antes de pedir el pago.
+            throw new Error(unsupportedMintingTypeMessage(contractData.mintingType));
+        }
+
+        functionName = callFunctionName;
         args = resolvedArgs;
         logDev("Before sending transaction");
         const hash = await walletClient.writeContract({
             address: forwarderAddress,
-            abi: forwarderAbi as any,
-            functionName: resolvedFunctionName as any,
+            abi: withCustomMintFunctions(forwarderAbi) as any,
+            functionName: callFunctionName as any,
             args: resolvedArgs as any,
         });
 
@@ -774,16 +788,25 @@ export async function GET(req: NextRequest, props: { params: Promise<{ chainId: 
         erc20PaymentAddress: cachedContractData.erc20PaymentAddress as `0x${string}`,
         mintFee: BigInt(cachedContractData.mintFee),
         quoteForOneEth: BigInt(cachedContractData.quoteForOneEth),
+        mintingType: cachedContractData.mintingType,
     } as const;
     erc20PaymentAddress = contractData.erc20PaymentAddress;
 
-    // El gateway solo llama a las funciones del forwarder que usan mintTo(address,uint256), que solo existe
-    // en las colecciones secuenciales. Desde 2206/2207 el forwarder revertiría (MintNotDelivered) en una
-    // no secuencial, pero después de que el cliente haya firmado: se rechaza antes de pedir el pago.
-    // Para soportar RANDOM/SPECIFY hay que usar las funciones *Custom (ver PENDIENTES.MD).
+    // Tipos de mint: SEQUENTIAL (mintTo) y RANDOM (mintRandomTo con las funciones *Custom del forwarder).
+    // SPECIFY y CUSTOM_URI necesitan datos que la URL no lleva. Con ellos el forwarder revertiría
+    // (MintNotDelivered), pero después de que el cliente haya firmado: se rechazan antes de pedir el pago.
+    // Si mintingType() no se puede leer (contratos v1 o ajenos) se trata como secuencial.
     const mintingType = cachedContractData.mintingType;
-    if (mintingType !== null && mintingType !== SEQUENTIAL_MINTING_TYPE) {
+    if (mintingType !== null && !isSupportedMintingType(mintingType)) {
         const message = unsupportedMintingTypeMessage(mintingType);
+        return NextResponse.json(
+            { error: message },
+            mintErrorResponseInit(message, 400),
+        );
+    }
+    // En RANDOM cada NFT se mintea por separado y el gas lo paga nuestra wallet: se limita la cantidad.
+    if (mintingType === RANDOM_MINTING_TYPE && BigInt(parsedAmount) > MAX_RANDOM_MINT_AMOUNT) {
+        const message = randomMintAmountLimitMessage();
         return NextResponse.json(
             { error: message },
             mintErrorResponseInit(message, 400),

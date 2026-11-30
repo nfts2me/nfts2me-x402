@@ -46,6 +46,7 @@ Las listas de cadenas están duplicadas: `SUPPORTED_CHAINS` aquí y `X402_SUPPOR
 | `lib/rpc.ts` | Transporte viem con RPC de reserva, extracción de mensajes de error, cabecera `x-x402-error` y los parches que se inyectan en el HTML del paywall. |
 | `lib/supabase.ts` | `name` e `ipfs_logo` de `MintingPages` con `'use cache'` (revalida cada 24 h). **Lanza al importar** si faltan sus variables de entorno. |
 | `lib/nativeFundsGuard.ts` | Alertas de mint fallido y comprobación diaria del gas nativo de la wallet. |
+| `lib/forwarderMintCall.ts` | Funciones `*Custom` del forwarder: deriva su ABI y codifica el calldata de `mintRandomTo` para colecciones RANDOM. |
 | `lib/mintReceipt.ts` | Cuenta en el recibo los NFTs minteados al pagador (aviso de cobro sin mint). |
 | `lib/telegram.ts` | `sendTelegramMessage`. Nunca lanza. |
 | `app/api/cron/native-balance/route.ts` | Cron diario del saldo de gas. Ver [operacion.md](operacion.md#cron-de-saldo-de-gas). |
