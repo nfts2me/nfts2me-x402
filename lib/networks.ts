@@ -31,20 +31,33 @@ export const USDG_ADDRESSES: Record<number, `0x${string}`> = {
 // Base/Polygon/Sepolia: N2MMintmasterX402.sol
 // Arc (5042): N2MMintmasterX402Arc.sol (mintWithAuthorizationNativeUSDC; sin pool).
 export const FORWARDER_CONTRACT_ADDRESSES: Record<number, `0x${string}`> = {
-    // Forwarders 2204 (N2MMintmasterX402) y 2205 (N2MMintmasterX402Arc), desplegados el 2026-11-04.
+    // Forwarders 2206 (N2MMintmasterX402) y 2207 (N2MMintmasterX402Arc), desplegados el 2026-11-30.
     // Solo aceptan llamadas de relayers autorizados: la wallet de PRIVATE_KEY tiene que ser relayer
     // (setRelayer desde el owner); si no, revierten con UnauthorizedRelayer().
+    // Comprueban con balanceOf que el NFT llega a `to`: si no, revierten con MintNotDelivered y el pago
+    // no se consume. Tienen además funciones *Custom con el calldata del mint (mintRandomTo, mintSpecifyTo…),
+    // que este gateway todavía no usa.
     //
-    // NO volver a usar los forwarders antiguos (2200/2202): son VULNERABLES, cualquiera podía
+    // Histórico completo en nfts2me-contracts/docs/contratos.md («Forwarders x402 desplegados»).
+    // Si cambias estas direcciones, AÑADE las nuevas (sin quitar las viejas) a los intermediarios x402 de
+    // monorepo-n2m/packages/constants/src/ranking.ts, o el ranking dejará de contar sus mints.
+    //
+    // Retirados el 2026-11-30 (2204/2205): no son vulnerables, pero cobraban sin mintear en colecciones
+    // no secuenciales (nfts2me-contracts/docs/seguridad.md, hallazgo 17). No volver a usarlos.
+    //   137:   0x23591Df3EEBAe09A0C9cD6A3E47143db7c768F54
+    //   8453:  0x46dBFE8EA0Fe03ebe2783b80b18ff1da2D558676
+    //   84532: 0xF4Ad243825B4e7D8023Ced6955d8Ed56EEa7542d
+    //   5042:  0xbb2b60063E25bA35a94293D8BD71D37D49b593FE
+    // NO volver a usar los de 2200/2202, retirados el 2026-11-04: son VULNERABLES, cualquiera podía
     // mintear con una autorización ajena y desviar el USDC (nfts2me-contracts/docs/seguridad.md, hallazgo 1).
     //   137:   0x52f17BEdBb1BC243000524a4622F5D621A75c713
     //   8453:  0x5F5a6890000d932B4a8cec5b408F26339A84437C
     //   84532: 0xDD164E8A0E4d1E5C6ca6e59F85223Aa56506080D
     //   5042:  0x5F982E5590173e756B481508841998A0bE56138F
-    137: "0x23591Df3EEBAe09A0C9cD6A3E47143db7c768F54", // Polygon Mainnet
-    8453: "0x46dBFE8EA0Fe03ebe2783b80b18ff1da2D558676", // Base mainnet
-    84532: "0xF4Ad243825B4e7D8023Ced6955d8Ed56EEa7542d", // BaseSepolia
-    5042: "0xbb2b60063E25bA35a94293D8BD71D37D49b593FE", // Arc (5042) N2MMintmasterX402Arc
+    137: "0xF421Cd361Ac8680e3d1744cB0c62451B99fbD991", // Polygon Mainnet
+    8453: "0x65d4D99B7F7655197Bc3569fF772496C0B853F92", // Base mainnet
+    84532: "0x5Fc5423f38032eBc59E10F1bFb92F75DdB9843B8", // BaseSepolia
+    5042: "0xeD83C2da43268a1E5fC3508EBDDB60959a4e7eD7", // Arc (5042) N2MMintmasterX402Arc
 };
 
 export const TESTNET_CHAIN_IDS = ["84532", "11155111", "80002"];

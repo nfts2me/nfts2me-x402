@@ -135,8 +135,10 @@ Si la wallet nueva no es relayer, todos los mints revierten con `UnauthorizedRel
 
 1. Despliégalo desde `nfts2me-contracts`, con la wallet del gateway como relayer.
 2. Comprueba on-chain `n2mVersion()` e `isRelayer(wallet) == true`.
-3. Cambia `FORWARDER_CONTRACT_ADDRESSES` en `lib/networks.ts` y despliega.
-4. Anota el cambio en `nfts2me-contracts/docs/seguridad.md` si sustituye a uno vulnerable.
+3. Cambia `FORWARDER_CONTRACT_ADDRESSES` en `lib/networks.ts` (deja las direcciones anteriores comentadas) y despliega.
+4. **Añade** las direcciones nuevas, sin quitar las viejas, a los intermediarios x402 de `monorepo-n2m/packages/constants/src/ranking.ts`. Si no, el ranking deja de contar los mints que pasan por el forwarder nuevo.
+5. Apunta las direcciones en el histórico de `nfts2me-contracts/docs/contratos.md` («Forwarders x402 desplegados») y, si sustituye a uno vulnerable, en `docs/seguridad.md` de ese repo.
+6. Prueba con las [colecciones de prueba](#colecciones-de-prueba): primero el 402 (`payTo` = forwarder nuevo) y después un mint real.
 
 El forwarder es el `payTo` y el `to` de la autorización. Si un cliente firmó contra el forwarder viejo y envía la firma después del despliegue, el gateway la rechaza con «Payment recipient does not match the forwarder».
 

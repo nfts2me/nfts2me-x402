@@ -20,9 +20,11 @@ export const ABI_CHECKS = [
 ] as const;
 
 /**
- * Único tipo de mint que soporta x402. El forwarder llama siempre a `mintTo(address,uint256)`, que solo
- * existe en las colecciones secuenciales. En las demás (RANDOM, SPECIFY, CUSTOM_URI) esa llamada cae en
- * el `fallback` de la colección, que devuelve éxito sin mintear: se cobraría sin entregar el NFT.
+ * Único tipo de mint que soporta x402. El handler usa las funciones del forwarder que llaman a
+ * `mintTo(address,uint256)`, que solo existe en las colecciones secuenciales. En las demás (RANDOM, SPECIFY,
+ * CUSTOM_URI) esa llamada cae en el `fallback` de la colección, que devuelve éxito sin mintear. Con los
+ * forwarders 2204/2205 se cobraba sin entregar el NFT; desde 2206/2207 el forwarder revierte
+ * (`MintNotDelivered`), pero se rechaza antes para no pedir una firma que va a fallar.
  */
 export const SEQUENTIAL_MINTING_TYPE = 0;
 

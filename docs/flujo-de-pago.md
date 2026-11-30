@@ -44,11 +44,11 @@ El forwarder llama siempre a `mintTo(address,uint256)`. Esa función solo existe
 | 2 | SPECIFY | `mintSpecifyTo(address,uint256[])` |
 | 3 | CUSTOM_URI | `mintCustomURITo(address,bytes32,bool)` |
 
-En una colección no secuencial sin extensión dinámica, `mintTo` cae en el `fallback`, que hace `delegatecall` a `address(0)` y **devuelve éxito sin mintear**. El forwarder no comprueba que se haya minteado, así que la TX saldría bien: el pagador pagaría, no recibiría el NFT y la colección se quedaría el nativo enviado. Reproducido el 2026-11-22 en un fork de Base Sepolia con una colección RANDOM y otra SPECIFY.
+En una colección no secuencial sin extensión dinámica, `mintTo` cae en el `fallback`, que hace `delegatecall` a `address(0)` y **devuelve éxito sin mintear**. Los forwarders 2204/2205 no comprobaban que se hubiera minteado, así que la TX salía bien: el pagador pagaba, no recibía el NFT y la colección se quedaba el nativo enviado. Reproducido el 2026-11-22 en un fork de Base Sepolia con una colección RANDOM y otra SPECIFY. Desde 2206/2207 (2026-11-30) el forwarder lo comprueba con `balanceOf` y revierte con `MintNotDelivered`, sin consumir el pago.
 
-Por eso el gateway lee `mintingType()` en el mismo multicall y responde 400 antes de pedir el pago si no es 0. Si la lectura falla (contratos v1 o ajenos, que no tienen `mintingType()`), no se puede saber y la petición sigue como antes.
+Aun así, el gateway lee `mintingType()` en el mismo multicall y responde 400 antes de pedir el pago si no es 0: el handler solo usa las funciones con `mintTo`, y sin el 400 el usuario firmaría para nada. Si la lectura falla (contratos v1 o ajenos, que no tienen `mintingType()`), la petición sigue; si la colección no mintea, el forwarder revierte.
 
-Soportar RANDOM o SPECIFY exige un forwarder nuevo (ver [PENDIENTES.MD](../PENDIENTES.MD)).
+Para soportar RANDOM o SPECIFY falta que el handler use las funciones `*Custom` del forwarder (ver [PENDIENTES.MD](../PENDIENTES.MD)).
 
 ### Comprobación del recibo
 
@@ -86,7 +86,7 @@ En Base y Polygon el precio se devuelve como cadena decimal (`formatUnits(precio
 
 ## Qué hace el forwarder y adónde va el dinero
 
-Contratos: `nfts2me-contracts/contracts/N2MMintmasterX402.sol` (2204) y `N2MMintmasterX402Arc.sol` (2205). Solo aceptan llamadas de relayers autorizados (`isRelayer`). El relayer es la wallet de `PRIVATE_KEY`.
+Contratos: `nfts2me-contracts/contracts/N2MMintmasterX402.sol` (2206) y `N2MMintmasterX402Arc.sol` (2207), en producción desde el 2026-11-30. Solo aceptan llamadas de relayers autorizados (`isRelayer`). El relayer es la wallet de `PRIVATE_KEY`. Todas las funciones de mint revierten con `MintNotDelivered` si el balance de NFTs del pagador no sube al menos `n`.
 
 | Función | Pasos en el contrato |
 | --- | --- |

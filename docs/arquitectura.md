@@ -30,7 +30,7 @@ Se despliega en Vercel como `x402.nfts2me.com`.
 | --- | --- |
 | `nfts2me-x402` (este) | Endpoint `/x402mint`, paywall, verificación, envío de la TX, alertas. |
 | `monorepo-n2m` | Enlace al gateway en las minting pages: `apps/nfts2.me/utils/x402.ts` (cadenas y USDC admitidos, `SHOW_X402_BUTTON`), `components/collection/X402MintShowcase.tsx` (botón y popup) y el `<link>` de descubrimiento en `app/[network]/[hostname]/…/page.tsx` (`NEXT_PUBLIC_X402_GATEWAY_URL`, por defecto `https://x402.nfts2me.com`). La tabla `MintingPages` de Supabase es la misma que usa el monorepo. |
-| `nfts2me-contracts` | Forwarders `N2MMintmasterX402.sol` (2204) y `N2MMintmasterX402Arc.sol` (2205), script de despliegue `scripts/manual-n2mmintmasterx402-deploy.ts` y su `docs/seguridad.md` (tabla de forwarders antiguos y nuevos). Las direcciones desplegadas **no** se registran allí: viven en `lib/networks.ts` de este repo. |
+| `nfts2me-contracts` | Forwarders `N2MMintmasterX402.sol` (2206) y `N2MMintmasterX402Arc.sol` (2207), script de despliegue `scripts/manual-n2mmintmasterx402-deploy.ts`, `docs/seguridad.md` (hallazgos 1 y 17) y el histórico de direcciones de todas las generaciones en `docs/contratos.md` («Forwarders x402 desplegados»). Las direcciones en uso viven en `lib/networks.ts` de este repo. |
 
 Las listas de cadenas están duplicadas: `SUPPORTED_CHAINS` aquí y `X402_SUPPORTED_CHAINS` en el monorepo. Si cambias una, cambia la otra.
 

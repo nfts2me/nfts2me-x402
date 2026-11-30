@@ -241,12 +241,18 @@ const handler = async (
                 "stateMutability": "payable",
                 "type": "function"
             },
-            // Forwarders 2204/2205: revert si quien llama no es relayer autorizado.
-            {
-                "inputs": [],
-                "name": "UnauthorizedRelayer",
-                "type": "error"
-            }
+            // Errores del forwarder (IN2MMintmasterX402 / IN2MMintmasterX402Arc), para que la alerta los nombre.
+            // UnauthorizedRelayer: quien llama no es relayer (desde 2204/2205).
+            // MintNotDelivered: la colección no ha minteado `nftAmount` a `to` (desde 2206/2207); el pago no se consume.
+            { "inputs": [], "name": "UnauthorizedRelayer", "type": "error" },
+            { "inputs": [], "name": "MintNotDelivered", "type": "error" },
+            { "inputs": [], "name": "TransferFailed", "type": "error" },
+            { "inputs": [], "name": "SwapFailed", "type": "error" },
+            { "inputs": [], "name": "SwapNoOutput", "type": "error" },
+            { "inputs": [], "name": "InvalidPool", "type": "error" },
+            { "inputs": [], "name": "AddressZero", "type": "error" },
+            { "inputs": [], "name": "NotSupportedOnArc", "type": "error" },
+            { "inputs": [], "name": "UnsupportedPaymentToken", "type": "error" }
         ] as const;
 
         const isErc20Usdc = contractPaymentAddress.toLowerCase() === USDC_ADDRESS.toLowerCase();
@@ -390,7 +396,8 @@ const handler = async (
         logDev("Minting transaction successful! Hash:", hash);
         const etherscanTxUrl = `${chain.blockExplorers?.default.url}/tx/${hash}`;
 
-        // Red de seguridad: el forwarder no comprueba que la colección haya minteado. Si en el recibo no
+        // Red de seguridad: desde 2206/2207 el forwarder ya revierte si `to` no recibe los NFTs
+        // (MintNotDelivered), así que esto no debería saltar. Se mantiene por si acaso: si en el recibo no
         // están los Transfer de mint hacia el pagador, se avisa por Telegram para revisarlo a mano.
         // Solo avisa: la TX ya está minada y el cobro hecho, así que la respuesta no cambia. No usa el
         // RPC (los logs vienen en el recibo) y un fallo aquí no puede romper la respuesta.
@@ -770,8 +777,10 @@ export async function GET(req: NextRequest, props: { params: Promise<{ chainId: 
     } as const;
     erc20PaymentAddress = contractData.erc20PaymentAddress;
 
-    // El forwarder solo sabe llamar a mintTo(address,uint256). En una colección no secuencial esa llamada
-    // no revierte (cae en el fallback) y tampoco mintea: hay que rechazarla antes de pedir el pago.
+    // El gateway solo llama a las funciones del forwarder que usan mintTo(address,uint256), que solo existe
+    // en las colecciones secuenciales. Desde 2206/2207 el forwarder revertiría (MintNotDelivered) en una
+    // no secuencial, pero después de que el cliente haya firmado: se rechaza antes de pedir el pago.
+    // Para soportar RANDOM/SPECIFY hay que usar las funciones *Custom (ver PENDIENTES.MD).
     const mintingType = cachedContractData.mintingType;
     if (mintingType !== null && mintingType !== SEQUENTIAL_MINTING_TYPE) {
         const message = unsupportedMintingTypeMessage(mintingType);
