@@ -17,6 +17,19 @@ Hace falta Node ≥ 20.9 y un `.env.local`. Para un mint real en Base Sepolia ne
 
 Ejemplo: `http://localhost:3000/x402mint/84532/<colección>/1`.
 
+## Pruebas
+
+No hay tests del handler de Next, pero sí scripts que prueban la lógica del gateway y los forwarders desplegados sin gastar dinero (ver [scripts/fork-tests/README.md](../scripts/fork-tests/README.md)). Necesitan Node ≥ 22.18 y, las de fork, `anvil` (Foundry).
+
+```bash
+pnpm test:unit           # validación de la petición, CID, calldata y recuento del recibo (sin fork)
+pnpm test:fork           # forwarders desplegados en un fork de Base Sepolia; también: polygon, base, all
+pnpm test:replay         # una autorización no puede dar dos mints
+pnpm test:arc            # simulación contra Arc real, sin enviar nada
+```
+
+Pásalas antes de desplegar un cambio en el flujo de pago, en los tipos de mint o en los forwarders.
+
 ## Variables de entorno
 
 Nunca subas valores al repo. Van en `.env.local` y en Vercel.
@@ -74,7 +87,9 @@ Son colecciones baratas con el mint abierto a fecha 2026-11-04, para probar tras
 | Base Sepolia | ~0,19 USDC | nativo, con swap | `https://x402.nfts2me.com/x402mint/84532/0x2FD835d067Be70A4FE25D2A41E45121eae924989/1` |
 | Base Sepolia | ~0,0003 USDC | **RANDOM**, nativo, con swap (`mintWithAuthorizationNativeCustom` + `mintRandomTo`). Solo 5 NFTs. | `https://x402.nfts2me.com/x402mint/84532/0xF8E4d34629c0B3cC156Ca57889C443d5b6A32CE4/1` |
 | Base Sepolia | precio alto en testnet (~15 USDC) | **RANDOM**, nativo, con swap. 81 NFTs. | `https://x402.nfts2me.com/x402mint/84532/0xFE7f0699e2FCbB82b271598fBB98c6D3a7f83f50/1` |
-| Base Sepolia | — | **SPECIFY**: tiene que dar 400. | `https://x402.nfts2me.com/x402mint/84532/0xfFB24E46B7b0273b4e0C3da7dFB2a39a7cD45dd2/1` |
+| Base Sepolia | — | **SPECIFY**, agotada (3/3). Sin `tokenIds` da 400; con `?tokenIds=1` da 409 (ya minteado). No sirve para un mint real. | `https://x402.nfts2me.com/x402mint/84532/0xfFB24E46B7b0273b4e0C3da7dFB2a39a7cD45dd2/1?tokenIds=1` |
+
+No hay ninguna colección SPECIFY con IDs libres ni ninguna CUSTOM_URI entre las de Base Sepolia (`node scripts/fork-tests/find-collections.mjs`). Para un mint real de esos tipos hay que crear una.
 
 Base mainnet no tiene colección de prueba fija: la más barata cobraba ~0,24 USDC y recorre el mismo camino que Polygon.
 
@@ -141,7 +156,8 @@ Si la wallet nueva no es relayer, todos los mints revierten con `UnauthorizedRel
 3. Cambia `FORWARDER_CONTRACT_ADDRESSES` en `lib/networks.ts` (deja las direcciones anteriores comentadas) y despliega.
 4. **Añade** las direcciones nuevas, sin quitar las viejas, a los intermediarios x402 de `monorepo-n2m/packages/constants/src/ranking.ts`. Si no, el ranking deja de contar los mints que pasan por el forwarder nuevo.
 5. Apunta las direcciones en el histórico de `nfts2me-contracts/docs/contratos.md` («Forwarders x402 desplegados») y, si sustituye a uno vulnerable, en `docs/seguridad.md` de ese repo.
-6. Prueba con las [colecciones de prueba](#colecciones-de-prueba): primero el 402 (`payTo` = forwarder nuevo) y después un mint real.
+6. Cambia también las direcciones en `scripts/fork-tests/config.mjs` y `scripts/fork-tests/arc-sim.mjs`, y pasa `pnpm test:fork all`, `pnpm test:replay` y `pnpm test:arc`.
+7. Prueba con las [colecciones de prueba](#colecciones-de-prueba): primero el 402 (`payTo` = forwarder nuevo) y después un mint real.
 
 El forwarder es el `payTo` y el `to` de la autorización. Si un cliente firmó contra el forwarder viejo y envía la firma después del despliegue, el gateway la rechaza con «Payment recipient does not match the forwarder».
 

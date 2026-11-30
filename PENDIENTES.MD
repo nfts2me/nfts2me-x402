@@ -5,8 +5,9 @@ Estado a 2026-11-30. La ruta de producción es `GET /x402mint/...`, con verify-o
 ## Hecho
 
 - **Forwarders 2206/2207 en producción** (2026-11-30). Sustituyen a 2204/2205 en las cuatro redes. Comprueban con `balanceOf` que el NFT llega al pagador (`MintNotDelivered`; si no, la TX revierte y el pago no se consume). Se comprobó en cadena la versión, el owner, `isRelayer` y que el bytecode es el del repo de contratos. Direcciones anteriores en `lib/networks.ts` (comentadas) y en `nfts2me-contracts/docs/contratos.md`. El ABI del forwarder del handler incluye ya todos sus errores, así que llegan a la alerta con nombre.
-- **Colecciones RANDOM soportadas** (2026-11-30). El handler usa las funciones `*Custom` del forwarder con `mintRandomTo(to, n)`, hasta 100 NFTs por pago. Probado en un fork de Base Sepolia con los forwarders desplegados; falta un mint real con pago (ver «Errores y fragilidad»). Ver [docs/flujo-de-pago.md](docs/flujo-de-pago.md#tipo-de-mint).
-- **Colecciones no secuenciales rechazadas** (2026-11-22; desde el 2026-11-30 solo SPECIFY y CUSTOM_URI). El gateway responde 400 si `mintingType() ≠ 0`, porque el forwarder cobraba sin mintear. Además, el handler comprueba en el recibo que se han minteado los NFTs y avisa por Telegram si faltan. Ver [docs/flujo-de-pago.md](docs/flujo-de-pago.md#tipo-de-mint).
+- **Todos los tipos de mint soportados** (2026-11-30). RANDOM (`mintRandomTo`, hasta 100), SPECIFY (`?tokenIds=…`, `mintSpecifyTo`, hasta 100) y CUSTOM_URI (`?cid=…&soulbound=…`, `mintCustomURITo`, 1 NFT), con las funciones `*Custom` del forwarder. Probado en un fork de Base Sepolia con los forwarders desplegados; SPECIFY y CUSTOM_URI, cambiando el tipo de una colección RANDOM en el fork, porque no hay ninguna con mint abierto en la testnet. Falta un mint real con pago (ver «Errores y fragilidad»). Ver [docs/flujo-de-pago.md](docs/flujo-de-pago.md#tipo-de-mint).
+- **Pruebas en el repo** (2026-11-30): `pnpm test:unit`, `test:fork`, `test:replay` y `test:arc` ([scripts/fork-tests/README.md](scripts/fork-tests/README.md)).
+- **Cobro sin mint en colecciones no secuenciales** (detectado el 2026-11-22). Primero se rechazaron con 400 y se añadió el aviso de Telegram si el recibo no trae los mints; desde el 2026-11-30 el forwarder revierte (`MintNotDelivered`) y los tres tipos están soportados.
 - **Forwarders 2204/2205** (2026-11-04, retirados el 2026-11-30). Se probó el 402 en las cuatro redes y un mint real con pago con las colecciones de prueba de [docs/operacion.md](docs/operacion.md#colecciones-de-prueba). Los antiguos, que son vulnerables, no se deben volver a usar.
 
 ## Por decidir
@@ -15,8 +16,8 @@ Estado a 2026-11-30. La ruta de producción es `GET /x402mint/...`, con verify-o
 
 ## Errores y fragilidad
 
-- La app (`monorepo-n2m`, `X402MintShowcase.tsx` y el `<link rel="payments">` de la página de mint) ofrece x402 en cualquier colección, también en las SPECIFY y CUSTOM_URI, que el gateway rechaza con 400. Se decidió soportar los tipos en lugar de ocultar el botón: queda SPECIFY (ver «Funcionalidad»). Mientras tanto, en esas colecciones el botón lleva a un error.
-- **Probar 2206/2207 con mint real** en las colecciones de prueba de [docs/operacion.md](docs/operacion.md#colecciones-de-prueba) tras desplegar el gateway con las direcciones nuevas, incluida una RANDOM. Hasta ahora se ha probado en forks de Base Sepolia, Polygon y Base con los forwarders desplegados, y en Arc con una simulación (`eth_call` con saldo simulado) contra la red real: ningún mint real con pago.
+- **La app no envía los parámetros de SPECIFY ni de CUSTOM_URI** (`monorepo-n2m`, `X402MintShowcase.tsx` y el `<link rel="payments">` de la página de mint). Abre siempre `…/{cantidad}`: en SPECIFY tiene que añadir `?tokenIds=` con los IDs elegidos (hoy da 400) y en RANDOM limitar la cantidad a 100. En CUSTOM_URI la página no tiene flujo de mint propio, así que el botón da 400: habría que ocultarlo o montar la subida del metadata.
+- **Falta un mint real con pago** tras el despliegue del 2026-11-30, en las colecciones de prueba de [docs/operacion.md](docs/operacion.md#colecciones-de-prueba): secuencial, RANDOM y Arc. De SPECIFY con IDs libres y de CUSTOM_URI no hay colección de prueba: hay que crear una. Hasta ahora todo se ha probado en forks y, en Arc, con una simulación contra la red real.
 - `pnpm lint` falla: `eslint-plugin-react` 7.37.5 no funciona con ESLint 10.
 - El logo por defecto `/x402-icon-blue.png` no existe en `public/`.
 - `COMMISSION_DECIMALS` da formato a todo el precio. Si deja de valer 6, el cobro sale mal. Habría que usar 6 (decimales de USDC) para el precio y dejar la variable solo para la comisión, o quitarla.
@@ -31,12 +32,10 @@ Estado a 2026-11-30. La ruta de producción es `GET /x402mint/...`, con verify-o
 - Deduplicar las alertas de Telegram entre instancias (hoy la memoria es por instancia).
 - Firmas de smart wallets (EIP-1271/6492): el forwarder solo acepta `v,r,s`.
 - Comprobar si PayAI cataloga en Bazaar recursos que solo pasan por `/verify`.
-- Tests de integración de `/x402mint` (402, pago válido, errores) en Base Sepolia.
+- Tests de integración de `/x402mint` (el handler de Next con un pago válido). Las pruebas de `scripts/fork-tests/` construyen la llamada al forwarder con los mismos helpers, pero no ejecutan `route.ts` ni el verify del facilitador. Haría falta poder apuntar el RPC del gateway a un fork.
 
 ## Funcionalidad
 
-- **Colecciones SPECIFY.** Los forwarders 2206/2207 ya lo permiten con las funciones `*Custom` y `mintSpecifyTo(to, ids)` (probado en un fork). Falta en el gateway: llevar los IDs en la URL, comprobar que están libres antes de pedir el pago, cambiar el esquema de Bazaar y que la app envíe los IDs elegidos. Hoy responden 400.
-- **Colecciones CUSTOM_URI.** Necesitan el CID del metadata: fuera de alcance. Hoy responden 400.
 - **Arc:** colecciones en ERC-20 USDC con protocol fee nativo (hoy devuelven 400; casi todas las de Arc son nativas).
 - **Permit2** para tokens sin EIP-3009. Es lo que bloquea Robinhood (`4663`, USDG), que además necesita forwarder y facilitador.
 

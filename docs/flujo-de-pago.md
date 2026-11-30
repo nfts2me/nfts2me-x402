@@ -4,11 +4,15 @@ Todo ocurre en `app/x402mint/[chainId]/[contractAddress]/[amount]/route.ts` y `l
 
 ## La ruta
 
-`GET /x402mint/{chainId}/{contractAddress}/{amount}` (también responde a `HEAD`).
+`GET /x402mint/{chainId}/{contractAddress}/{amount}` (también responde a `HEAD`). Según el tipo de mint de la colección, lleva además parámetros en la query (ver [Tipo de mint](#tipo-de-mint)).
 
 - `chainId`: clave de `SUPPORTED_CHAINS` (`137`, `8453`, `84532`, `5042`). No hay red por defecto.
-- `contractAddress`: cualquier dirección válida (`isAddress`). **No hay lista de colecciones permitidas**: vale cualquier contrato que responda como una colección NFTs2Me. Solo se admiten colecciones de mint **secuencial** o **aleatorio** (ver [Tipo de mint](#tipo-de-mint)).
-- `amount`: número de NFTs, `^[1-9][0-9]{0,5}$` (1–999999) tras `decodeURIComponent` y `trim`.
+- `contractAddress`: cualquier dirección válida (`isAddress`). **No hay lista de colecciones permitidas**: vale cualquier contrato que responda como una colección NFTs2Me.
+- `amount`: número de NFTs, `^[1-9][0-9]{0,5}$` (1–999999) tras `decodeURIComponent` y `trim`. En RANDOM y SPECIFY, como máximo 100; en CUSTOM_URI, siempre 1.
+- `?tokenIds=12,45`: solo en colecciones SPECIFY, y obligatorio. IDs separados por comas; tiene que haber tantos como `amount`.
+- `?cid=…&soulbound=true`: solo en colecciones CUSTOM_URI. `cid` es obligatorio; `soulbound` es opcional (por defecto `false`).
+
+El resto de parámetros de la query se ignoran (por ejemplo `utm_source`). Un parámetro de los anteriores en una colección del tipo que no toca da 400.
 
 ## Secuencia
 
@@ -18,8 +22,9 @@ Todo ocurre en `app/x402mint/[chainId]/[contractAddress]/[amount]/route.ts` y `l
 2. Datos del contrato  getCachedMintContractData ('use cache', revalida 60 s, expira 120 s):
                        multicall protocolFee · erc20PaymentAddress · mintFee(n) · mintPrice()
                        · mintingType() + quoteUSDCForNative(pool, 1e18) en el forwarder (no en Arc)
-3. Tipo de mint        mintingType() legible y ni SEQUENTIAL (0) ni RANDOM (1) → 400
-                       RANDOM con amount > 100                               → 400
+3. Tipo de mint        resolveMintRequest(mintingType, amount, query): parámetros que no
+                       tocan, que faltan o mal formados, o cantidad fuera de límite → 400
+                       SPECIFY: algún ID ya minteado o fuera de la colección  → 409
 4. Reglas de Arc       token ≠ USDC y ≠ nativo → 400; USDC con protocolFee > 0 → 400
 5. Supabase            name e ipfs_logo de MintingPages (deployAddress + network), caché 24 h
 6. Facilitador         Arc → interno · testnet → TESTNET_FACILITATOR_URL | x402.org
@@ -27,8 +32,8 @@ Todo ocurre en `app/x402mint/[chainId]/[contractAddress]/[amount]/route.ts` y `l
 7. withX402VerifyOnly  sin cabecera de pago → 402 (HTML del paywall o JSON)
                        con PAYMENT-SIGNATURE (o X-PAYMENT) → facilitador.verify
 8. Handler             comprueba authorization.to == forwarder, elige función (la gemela *Custom
-                       con mintRandomTo si la colección es RANDOM), writeContract con
-                       PRIVATE_KEY, espera el recibo                         → 200 o 500
+                       con el calldata del mint si la colección no es secuencial),
+                       writeContract con PRIVATE_KEY, espera el recibo       → 200 o 500
 ```
 
 En cada petición se crean un `x402ResourceServer`, un paywall y un `x402HTTPResourceServer` nuevos, porque el precio y la metadata dependen de la colección. Esto implica una llamada a `GET /supported` del facilitador por petición (`initialize()`).
@@ -39,22 +44,38 @@ Nunca se llama a `/settle`. Tampoco se devuelve la cabecera `PAYMENT-RESPONSE` d
 
 Las funciones normales del forwarder llaman a `mintTo(address,uint256)`. Esa función solo existe en las colecciones secuenciales (`N2MERC721A`, `mintingType() == 0`). Las no secuenciales (`N2MERC721NS`) mintean con otras funciones:
 
-| `mintingType()` | Tipo | Función de mint de la colección | x402 |
+| `mintingType()` | Tipo | Función de mint de la colección | URL de x402 |
 | --- | --- | --- | --- |
-| 0 | SEQUENTIAL | `mintTo(address,uint256)` | Sí |
-| 1 | RANDOM | `mintRandomTo(address,uint256)` | Sí, hasta 100 NFTs por pago |
-| 2 | SPECIFY | `mintSpecifyTo(address,uint256[])` | No (400) |
-| 3 | CUSTOM_URI | `mintCustomURITo(address,bytes32,bool)` | No (400) |
+| 0 | SEQUENTIAL | `mintTo(address,uint256)` | `…/{n}` |
+| 1 | RANDOM | `mintRandomTo(address,uint256)` | `…/{n}`, hasta 100 |
+| 2 | SPECIFY | `mintSpecifyTo(address,uint256[])` | `…/{n}?tokenIds=12,45`, hasta 100 |
+| 3 | CUSTOM_URI | `mintCustomURITo(address,bytes32,bool)` | `…/1?cid=bafybei…&soulbound=true` |
 
 En una colección no secuencial sin extensión dinámica, `mintTo` cae en el `fallback`, que hace `delegatecall` a `address(0)` y **devuelve éxito sin mintear**. Los forwarders 2204/2205 no comprobaban que se hubiera minteado, así que la TX salía bien: el pagador pagaba, no recibía el NFT y la colección se quedaba el nativo enviado. Reproducido el 2026-11-22 en un fork de Base Sepolia con una colección RANDOM y otra SPECIFY. Desde 2206/2207 (2026-11-30) el forwarder lo comprueba con `balanceOf` y revierte con `MintNotDelivered`, sin consumir el pago.
 
-El gateway lee `mintingType()` en el mismo multicall:
+El gateway lee `mintingType()` en el mismo multicall y decide con `resolveMintRequest` (`lib/mintOptions.ts`) qué hay que mintear. Lo que no encaja se rechaza antes de pedir el pago, para que el usuario no firme para nada.
 
 - **SEQUENTIAL**, o lectura fallida (contratos v1 o ajenos, que no tienen `mintingType()`): funciones normales del forwarder. Si la colección no mintea, el forwarder revierte.
-- **RANDOM** (desde el 2026-11-30): el handler usa la gemela `*Custom` de la misma función del forwarder (`mintWithAuthorizationCustom`, `mintWithAuthorizationNativeCustom`…). Lleva los mismos argumentos y, al final, el calldata de `mintRandomTo(pagador, n)` (`lib/forwarderMintCall.ts`). El precio, el cobro y el reparto no cambian.
-  - Límite de 100 NFTs por pago (`MAX_RANDOM_MINT_AMOUNT`); por encima, 400. Cada NFT se mintea por separado, unas 25.000 gas por NFT (medido en un fork de Base Sepolia), y el gas lo paga la wallet del gateway. En las secuenciales el mint va por lotes y no hay ese límite.
-  - El token que toca lo decide la colección con un pseudoaleatorio en cadena. Con x402 la TX la envía el gateway, así que el comprador no puede revertirla si no le gusta el resultado.
-- **SPECIFY y CUSTOM_URI**: 400 antes de pedir el pago, para que el usuario no firme para nada. SPECIFY necesita los IDs y CUSTOM_URI el CID del metadata, que la URL no lleva (ver [PENDIENTES.MD](../PENDIENTES.MD)).
+- **No secuenciales** (RANDOM desde el 2026-11-30; SPECIFY y CUSTOM_URI después): el handler usa la gemela `*Custom` de la misma función del forwarder (`mintWithAuthorizationCustom`, `mintWithAuthorizationNativeCustom`…). Lleva los mismos argumentos y, al final, el calldata del mint (`encodeMintCalldata`, `lib/forwarderMintCall.ts`). El precio, el cobro y el reparto no cambian.
+
+**RANDOM**: `mintRandomTo(pagador, n)`.
+
+- El token que toca lo decide la colección con un pseudoaleatorio en cadena. Con x402 la TX la envía el gateway, así que el comprador no puede revertirla si no le gusta el resultado.
+
+**SPECIFY**: `mintSpecifyTo(pagador, ids)` con los IDs de `tokenIds`.
+
+- IDs enteros positivos, sin repetir, y tantos como `amount`.
+- Antes de pedir el pago, el gateway comprueba en la cadena (sin caché) que cada ID está libre y dentro de `collectionSize()`. Si no, responde 409 diciendo cuáles fallan.
+- Es una comprobación orientativa: si otro mintea el mismo ID entre el 402 y el pago, la TX del forwarder revierte y no se cobra nada. El cliente recibe un 500 y tiene que elegir otros IDs.
+
+**CUSTOM_URI**: `mintCustomURITo(pagador, digest, soulbound)`. Mintea 1 NFT cuyo metadata elige el comprador.
+
+- `cid` es el CID de IPFS del metadata: CIDv0 (`Qm…`), CIDv1 dag-pb con sha2-256 (`bafybei…`) o directamente su digest de 32 bytes (`0x…`). Se admite el prefijo `ipfs://`.
+- La colección guarda solo el digest y reconstruye la URI como CIDv1 dag-pb (`getIPFSURI` de la factory). Por eso un CIDv1 con otro codec, como raw (`bafkrei…`), se rechaza: apuntaría a otro contenido.
+- `soulbound=true` mintea el NFT como no transferible. Lo decide el comprador: el contrato lo permite en su función pública.
+- El gateway no descarga ni valida el contenido del CID.
+
+**Límite de 100 NFTs por pago** en RANDOM y SPECIFY (`MAX_NON_SEQUENTIAL_MINT_AMOUNT`). Cada NFT se mintea por separado, unas 25.000 gas por NFT (medido en un fork de Base Sepolia), y el gas lo paga la wallet del gateway. En las secuenciales el mint va por lotes y no hay ese límite.
 
 ### Comprobación del recibo
 
@@ -100,7 +121,7 @@ Contratos: `nfts2me-contracts/contracts/N2MMintmasterX402.sol` (2206) y `N2MMint
 | `mintWithAuthorizationUSDCWithNativeProtocolFee` | Cobra el USDC · `approve(colección, M)` · cambia el resto de USDC a nativo en el pool · `mintTo{value: P}` · el sobrante (nativo y USDC) va a la tesorería. |
 | `mintWithAuthorizationNative` | Cobra el USDC · cambia **todo** a nativo en el pool · `mintTo{value: M+P}` · el sobrante va a la tesorería. |
 | `mintWithAuthorizationNativeUSDC` (Arc) | Cobra el USDC ERC-20, que es el mismo saldo que el nativo · comprueba `M+P ≤ value·1e12` · `mintTo{value: M+P}` · el sobrante va a la tesorería. |
-| Las cuatro con el sufijo `Custom` | Igual que la función sin sufijo, pero en lugar de `mintTo(pagador, n)` envía a la colección el calldata que recibe como último argumento. El gateway las usa con `mintRandomTo(pagador, n)` en colecciones RANDOM. |
+| Las cuatro con el sufijo `Custom` | Igual que la función sin sufijo, pero en lugar de `mintTo(pagador, n)` envía a la colección el calldata que recibe como último argumento. El gateway las usa con `mintRandomTo`, `mintSpecifyTo` y `mintCustomURITo` en las colecciones no secuenciales. |
 
 La tesorería es la constante `PROTOCOL_FEE_RECIPIENT = 0x6db16927DbC38AA39F0Ee2cB545e15EFd813FB99` del contrato. **La comisión `C` y lo que sobre del margen del 1 % acaban ahí**, no en una wallet del gateway.
 
@@ -116,8 +137,8 @@ El gateway envía la firma partida en `v`, `r` y `s`, y supone que es ECDSA de 6
 | Configuración de la cadena incompleta | 400 | `{ error: "Invalid chain configuration: …" }` |
 | Dirección inválida | 400 | `{ error }` |
 | `amount` inválido | 400 | `{ error }` + cabecera `x-x402-error` |
-| Colección SPECIFY o CUSTOM_URI (`mintingType()` 2 o 3) | 400 | `{ error }` + cabecera `x-x402-error` |
-| Colección RANDOM con `amount` > 100 | 400 | `{ error }` + cabecera `x-x402-error` |
+| La petición no encaja con el tipo de mint: falta `tokenIds` o `cid`, sobra un parámetro, formato inválido, `amount` distinto del número de IDs o por encima del límite | 400 | `{ error }` + cabecera `x-x402-error` |
+| SPECIFY con algún ID ya minteado o fuera de la colección | 409 | `{ error }` + cabecera `x-x402-error` |
 | Arc con token no admitido o USDC con protocol fee | 400 | `{ error }` |
 | Sin pago | 402 | HTML del paywall (navegador) o JSON x402, con la cabecera `PAYMENT-REQUIRED` |
 | Pago inválido | 402 | Lo que devuelve x402 |
@@ -155,6 +176,7 @@ Cada colección se declara como un recurso propio. Usa el patrón `GET /x402mint
 - `iconUrl`: el logo de la colección o el de NFTs2Me.
 - Una descripción.
 - El esquema de `amount` y un ejemplo y esquema de la respuesta.
+- En SPECIFY y CUSTOM_URI, además, los parámetros de la query (`tokenIds`; `cid` y `soulbound`) con su esquema. El catálogo los toma de la petición que genera el 402, así que solo aparecen cuando alguien pide una URL válida de esa colección.
 
 No está comprobado que los facilitadores cataloguen recursos que solo pasan por `/verify` y no por `/settle`.
 

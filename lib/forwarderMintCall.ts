@@ -1,4 +1,5 @@
 import { encodeFunctionData } from "viem";
+import type { MintRequest } from "./mintOptions";
 
 /**
  * Funciones `*Custom` de los forwarders 2206/2207.
@@ -40,7 +41,8 @@ export function withCustomMintFunctions<T extends readonly AbiFunctionItem[]>(ab
     return [...abi, ...customFunctions];
 }
 
-const RANDOM_MINT_ABI = [
+/** Funciones de mint de las colecciones no secuenciales (N2MERC721NS). */
+const COLLECTION_MINT_ABI = [
     {
         inputs: [
             { internalType: "address", name: "to", type: "address" },
@@ -51,9 +53,56 @@ const RANDOM_MINT_ABI = [
         stateMutability: "payable",
         type: "function",
     },
+    {
+        inputs: [
+            { internalType: "address", name: "to", type: "address" },
+            { internalType: "uint256[]", name: "tokenIds", type: "uint256[]" },
+        ],
+        name: "mintSpecifyTo",
+        outputs: [],
+        stateMutability: "payable",
+        type: "function",
+    },
+    {
+        inputs: [
+            { internalType: "address", name: "to", type: "address" },
+            { internalType: "bytes32", name: "customURICIDHash", type: "bytes32" },
+            { internalType: "bool", name: "soulbound", type: "bool" },
+        ],
+        name: "mintCustomURITo",
+        outputs: [],
+        stateMutability: "payable",
+        type: "function",
+    },
 ] as const;
 
-/** Calldata de `mintRandomTo(to, amount)`: el mint de las colecciones de mint aleatorio (N2MERC721NS, RANDOM). */
-export function encodeRandomMintCalldata(to: `0x${string}`, amount: bigint): `0x${string}` {
-    return encodeFunctionData({ abi: RANDOM_MINT_ABI, functionName: "mintRandomTo", args: [to, amount] });
+/**
+ * Calldata del mint que el forwarder envía a la colección con las funciones `*Custom`.
+ * Devuelve `null` en las secuenciales: se usan las funciones normales del forwarder, que llaman a `mintTo`.
+ *
+ * - random:    `mintRandomTo(to, amount)`
+ * - specify:   `mintSpecifyTo(to, tokenIds)` (`amount` tiene que ser el número de IDs)
+ * - customUri: `mintCustomURITo(to, cidHash, soulbound)` (siempre 1 NFT)
+ */
+export function encodeMintCalldata(mint: MintRequest, to: `0x${string}`, amount: bigint): `0x${string}` | null {
+    switch (mint.kind) {
+        case "sequential":
+            return null;
+        case "random":
+            return encodeFunctionData({ abi: COLLECTION_MINT_ABI, functionName: "mintRandomTo", args: [to, amount] });
+        case "specify":
+            if (BigInt(mint.tokenIds.length) !== amount) {
+                throw new Error("Token IDs do not match the mint amount");
+            }
+            return encodeFunctionData({ abi: COLLECTION_MINT_ABI, functionName: "mintSpecifyTo", args: [to, mint.tokenIds] });
+        case "customUri":
+            if (amount !== 1n) {
+                throw new Error("Custom URI mints are limited to 1 NFT");
+            }
+            return encodeFunctionData({
+                abi: COLLECTION_MINT_ABI,
+                functionName: "mintCustomURITo",
+                args: [to, mint.cidHash, mint.soulbound],
+            });
+    }
 }

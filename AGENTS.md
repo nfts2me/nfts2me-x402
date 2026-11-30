@@ -20,9 +20,10 @@ Lee el [README](README.md) y el documento de `docs/` que toque el cambio. El có
 
 ## Verificación
 
-No hay tests automatizados.
+No hay tests del handler de Next, pero sí pruebas de la lógica y de los forwarders ([scripts/fork-tests/README.md](scripts/fork-tests/README.md)).
 
 - `pnpm exec tsc --noEmit` tiene que pasar.
+- `pnpm test:unit` tiene que pasar. Si tocas el flujo de pago, los tipos de mint o los forwarders, pasa también `pnpm test:fork`, `pnpm test:replay` y `pnpm test:arc` (necesitan `anvil`).
 - `pnpm lint` está roto (ver PENDIENTES).
 - Para cambios en el flujo, prueba en local contra Base Sepolia (`/x402mint/84532/…`): el 402 en el navegador y, si es posible, un pago real.
 

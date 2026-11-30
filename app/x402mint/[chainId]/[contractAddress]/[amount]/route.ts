@@ -8,8 +8,9 @@ import { getMintingPageLogoAndName } from "../../../../../lib/supabase";
 import { withX402VerifyOnly, VerifyOnlyContext, PaymentAuthorization } from "../../../../../lib/withX402VerifyOnly";
 import { createPaywall } from '@x402/paywall';
 import { evmPaywall } from '@x402/paywall/evm';
-import { readMintContractDataWithMulticall, getUsdcAddress, getWETHUSDCPoolAddress, RANDOM_MINTING_TYPE, MAX_RANDOM_MINT_AMOUNT, isSupportedMintingType, randomMintAmountLimitMessage, unsupportedMintingTypeMessage } from "../../../../../lib/mintContractReads";
-import { encodeRandomMintCalldata, toCustomFunctionName, withCustomMintFunctions } from "../../../../../lib/forwarderMintCall";
+import { readMintContractDataWithMulticall, findUnavailableTokenIds, getUsdcAddress, getWETHUSDCPoolAddress } from "../../../../../lib/mintContractReads";
+import { encodeMintCalldata, toCustomFunctionName, withCustomMintFunctions } from "../../../../../lib/forwarderMintCall";
+import { MAX_NON_SEQUENTIAL_MINT_AMOUNT, MintRequest, resolveMintRequest } from "../../../../../lib/mintOptions";
 // import { facilitator } from "@coinbase/x402";
 import { FORWARDER_CONTRACT_ADDRESSES, SUPPORTED_CHAINS, USDC_EIP712, isNativeUsdcChain, isTestnet, nativeUsdcToErc20Amount, usesSelfFacilitator } from "../../../../../lib/networks";
 import { getVerifyOnlyFacilitatorClient } from "../../../../../lib/facilitator/verifyOnlyFacilitator";
@@ -118,7 +119,8 @@ const handler = async (
     chain: Chain,
     contractAddress: string,
     amountStr: string,
-    contractData: { protocolFee: bigint; erc20PaymentAddress: `0x${string}`; mintFee: bigint; quoteForOneEth: bigint; mintingType: number | null }
+    contractData: { protocolFee: bigint; erc20PaymentAddress: `0x${string}`; mintFee: bigint; quoteForOneEth: bigint },
+    mintRequest: MintRequest,
 ): Promise<NextResponse<VerifyOnlyResponse>> => {
     let functionName: string | undefined;
     let args: unknown;
@@ -376,17 +378,16 @@ const handler = async (
             throw new Error("Invalid payment configuration");
         }
 
-        // Colecciones RANDOM: no tienen mintTo, así que se usa la gemela `*Custom` de la misma función del
-        // forwarder, con los mismos argumentos y, al final, el calldata de mintRandomTo(to, n). El cobro y
-        // el precio no cambian; el forwarder comprueba que `to` recibe `n` NFTs (MintNotDelivered si no).
+        // Colecciones no secuenciales (RANDOM, SPECIFY, CUSTOM_URI): no tienen mintTo, así que se usa la
+        // gemela `*Custom` de la misma función del forwarder, con los mismos argumentos y, al final, el
+        // calldata del mint (mintRandomTo, mintSpecifyTo o mintCustomURITo). El cobro y el precio no cambian;
+        // el forwarder comprueba que `to` recibe `amount` NFTs (MintNotDelivered si no).
         let callFunctionName: string = resolvedFunctionName;
-        if (contractData.mintingType === RANDOM_MINTING_TYPE) {
-            logDev("Random minting collection: using the Custom forwarder function with mintRandomTo");
+        const mintCalldata = encodeMintCalldata(mintRequest, to, amount);
+        if (mintCalldata !== null) {
+            logDev(`${mintRequest.kind} minting collection: using the Custom forwarder function`);
             callFunctionName = toCustomFunctionName(resolvedFunctionName);
-            resolvedArgs = [...resolvedArgs, encodeRandomMintCalldata(to, amount)];
-        } else if (contractData.mintingType !== null && !isSupportedMintingType(contractData.mintingType)) {
-            // No debería llegar aquí: el GET ya responde 400 antes de pedir el pago.
-            throw new Error(unsupportedMintingTypeMessage(contractData.mintingType));
+            resolvedArgs = [...resolvedArgs, mintCalldata];
         }
 
         functionName = callFunctionName;
@@ -512,7 +513,8 @@ function getMintNftX402Config(
     network: `${string}:${string}`,
     contractAddress: string,
     amount: string,
-    contractData: { protocolFee: bigint; erc20PaymentAddress: `0x${string}`; mintFee: bigint; quoteForOneEth: bigint }
+    contractData: { protocolFee: bigint; erc20PaymentAddress: `0x${string}`; mintFee: bigint; quoteForOneEth: bigint },
+    mintRequest: MintRequest,
 ) {
     const forwarderAddress = getForwarderAddress(chain.id);
     const canonicalContractAddress = contractAddress.toLowerCase();
@@ -520,7 +522,8 @@ function getMintNftX402Config(
     const chainTag = chain.id === 8453 ? "base" : chain.id === 84532 ? "base-sepolia" : chain.id === 5042 ? "arc" : "evm";
     const description =
         `Mint NFTs from the "${collectionName}" collection on ${chain.name} through NFTs2Me using x402. ` +
-        `Set the amount in the URL to the number of NFTs to mint. Collection contract: ${canonicalContractAddress}`;
+        `${mintInstructions(mintRequest)} Collection contract: ${canonicalContractAddress}`;
+    const queryDiscovery = mintQueryDiscovery(mintRequest);
 
     return {
         accepts: [
@@ -606,6 +609,8 @@ function getMintNftX402Config(
                     required: ["amount"],
                     additionalProperties: false,
                 },
+                // Parámetros de la query que exige el tipo de mint de la colección (tokenIds, cid).
+                ...(queryDiscovery ?? {}),
                 output: {
                     example: {
                         success: true,
@@ -713,6 +718,73 @@ function parseMintAmountParam(raw: string): { ok: true; amount: string } | { ok:
     return { ok: true, amount: decoded };
 }
 
+/** Mensaje del 409 de SPECIFY, o undefined si todos los IDs se pueden mintear. */
+function unavailableTokenIdsMessage(unavailable: { minted: bigint[]; outOfRange: bigint[] }): string | undefined {
+    const list = (ids: bigint[]) => ids.slice(0, 20).join(", ") + (ids.length > 20 ? ", ..." : "");
+    const parts: string[] = [];
+    if (unavailable.outOfRange.length > 0) {
+        parts.push(`not part of this collection: ${list(unavailable.outOfRange)}`);
+    }
+    if (unavailable.minted.length > 0) {
+        parts.push(`already minted: ${list(unavailable.minted)}`);
+    }
+    if (parts.length === 0) return undefined;
+    return `Some token IDs cannot be minted (${parts.join("; ")}). Choose other token IDs.`;
+}
+
+/** Frase de la descripción de Bazaar que explica cómo pedir el mint en esta colección. */
+function mintInstructions(mintRequest: MintRequest): string {
+    switch (mintRequest.kind) {
+        case "random":
+            return `Set the amount in the URL to the number of NFTs to mint (up to ${MAX_NON_SEQUENTIAL_MINT_AMOUNT}); the token IDs are assigned at random.`;
+        case "specify":
+            return `Choose the token IDs with the "tokenIds" query parameter (comma-separated) and set the amount in the URL to how many you chose (up to ${MAX_NON_SEQUENTIAL_MINT_AMOUNT}).`;
+        case "customUri":
+            return `Mints 1 NFT with your own metadata: set the amount in the URL to 1 and pass the IPFS CID of the metadata in the "cid" query parameter (optionally "soulbound=true").`;
+        default:
+            return "Set the amount in the URL to the number of NFTs to mint.";
+    }
+}
+
+/** Parámetros de query que se declaran en Bazaar para los tipos de mint que los necesitan. */
+function mintQueryDiscovery(mintRequest: MintRequest): { input: Record<string, unknown>; inputSchema: Record<string, unknown> } | undefined {
+    if (mintRequest.kind === "specify") {
+        return {
+            input: { tokenIds: mintRequest.tokenIds.join(",") },
+            inputSchema: {
+                properties: {
+                    tokenIds: {
+                        type: "string",
+                        pattern: "^[1-9][0-9]*(,[1-9][0-9]*)*$",
+                        description: "Comma-separated token IDs to mint. Their count must equal the amount in the URL. Already minted IDs are rejected.",
+                    },
+                },
+                required: ["tokenIds"],
+            },
+        };
+    }
+    if (mintRequest.kind === "customUri") {
+        return {
+            input: { cid: mintRequest.cidHash, soulbound: String(mintRequest.soulbound) },
+            inputSchema: {
+                properties: {
+                    cid: {
+                        type: "string",
+                        description: 'IPFS CID of the token metadata: CIDv0 ("Qm..."), CIDv1 dag-pb sha2-256 ("bafybei...") or its 32-byte sha2-256 digest ("0x...").',
+                    },
+                    soulbound: {
+                        type: "string",
+                        enum: ["true", "false"],
+                        description: "If true, the NFT is minted as a non-transferable soulbound token. Defaults to false.",
+                    },
+                },
+                required: ["cid"],
+            },
+        };
+    }
+    return undefined;
+}
+
 function unsupportedPaymentTokenMessage(chainId: number, paymentAddress: string): string {
     const usdc = getUsdcAddress(chainId);
     return `Unsupported payment token ${paymentAddress}. Only USDC (${usdc}) and Native (${zeroAddress}) are supported.`;
@@ -788,29 +860,45 @@ export async function GET(req: NextRequest, props: { params: Promise<{ chainId: 
         erc20PaymentAddress: cachedContractData.erc20PaymentAddress as `0x${string}`,
         mintFee: BigInt(cachedContractData.mintFee),
         quoteForOneEth: BigInt(cachedContractData.quoteForOneEth),
-        mintingType: cachedContractData.mintingType,
     } as const;
     erc20PaymentAddress = contractData.erc20PaymentAddress;
 
-    // Tipos de mint: SEQUENTIAL (mintTo) y RANDOM (mintRandomTo con las funciones *Custom del forwarder).
-    // SPECIFY y CUSTOM_URI necesitan datos que la URL no lleva. Con ellos el forwarder revertiría
-    // (MintNotDelivered), pero después de que el cliente haya firmado: se rechazan antes de pedir el pago.
+    // Qué se mintea según el tipo de la colección y la query (lib/mintOptions.ts):
+    //   SEQUENTIAL  mintTo, sin parámetros          RANDOM      mintRandomTo, hasta 100 NFTs
+    //   SPECIFY     ?tokenIds=12,45 (mintSpecifyTo) CUSTOM_URI  ?cid=…&soulbound=… (mintCustomURITo), 1 NFT
+    // Lo que no encaja se rechaza aquí, antes de pedir el pago: con el forwarder 2206/2207 la TX revertiría
+    // sin cobrar, pero después de que el cliente haya firmado.
     // Si mintingType() no se puede leer (contratos v1 o ajenos) se trata como secuencial.
-    const mintingType = cachedContractData.mintingType;
-    if (mintingType !== null && !isSupportedMintingType(mintingType)) {
-        const message = unsupportedMintingTypeMessage(mintingType);
+    const searchParams = req.nextUrl.searchParams;
+    const resolvedMintRequest = resolveMintRequest(cachedContractData.mintingType, BigInt(parsedAmount), {
+        tokenIds: searchParams.get("tokenIds"),
+        cid: searchParams.get("cid"),
+        soulbound: searchParams.get("soulbound"),
+    });
+    if (!resolvedMintRequest.ok) {
         return NextResponse.json(
-            { error: message },
-            mintErrorResponseInit(message, 400),
+            { error: resolvedMintRequest.error },
+            mintErrorResponseInit(resolvedMintRequest.error, 400),
         );
     }
-    // En RANDOM cada NFT se mintea por separado y el gas lo paga nuestra wallet: se limita la cantidad.
-    if (mintingType === RANDOM_MINTING_TYPE && BigInt(parsedAmount) > MAX_RANDOM_MINT_AMOUNT) {
-        const message = randomMintAmountLimitMessage();
-        return NextResponse.json(
-            { error: message },
-            mintErrorResponseInit(message, 400),
+    const mintRequest = resolvedMintRequest.value;
+
+    // SPECIFY: los IDs tienen que estar libres. Se comprueba en cada petición (sin caché) para no pedir
+    // una firma por un ID que ya tiene dueño. Si otro lo mintea entre el 402 y el pago, la TX revierte.
+    if (mintRequest.kind === "specify") {
+        const unavailable = await findUnavailableTokenIds(
+            createPublicClient({ chain, transport: getRpcTransport(chain.id) }),
+            chain.id,
+            contractAddress as `0x${string}`,
+            mintRequest.tokenIds,
         );
+        const message = unavailableTokenIdsMessage(unavailable);
+        if (message) {
+            return NextResponse.json(
+                { error: message },
+                mintErrorResponseInit(message, 409),
+            );
+        }
     }
 
     if (isNativeUsdcChain(chain.id)) {
@@ -886,7 +974,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ chainId: 
     // creates one catalog entry per collection instead of one global gateway entry.
     const bazaarRoutePattern = `GET /x402mint/${chain.id}/${contractAddress.toLowerCase()}/:amount`;
     const protectedHandler = withX402VerifyOnly(
-        (_request: NextRequest, context: VerifyOnlyContext) => handler(context, chain, contractAddress, parsedAmount, contractData),
+        (_request: NextRequest, context: VerifyOnlyContext) => handler(context, chain, contractAddress, parsedAmount, contractData, mintRequest),
         getMintNftX402Config(
             collectionName,
             collectionLogo,
@@ -895,6 +983,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ chainId: 
             contractAddress,
             parsedAmount,
             contractData,
+            mintRequest,
         ),
         dynamicServer,
         bazaarRoutePattern,

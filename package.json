@@ -10,6 +10,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:unit": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/fork-tests/unit.test.mjs",
+    "test:fork": "node scripts/fork-tests/run.mjs forwarders",
+    "test:replay": "node scripts/fork-tests/run.mjs replay",
+    "test:arc": "node scripts/fork-tests/arc-sim.mjs",
     "clean": "node scripts/clean.mjs",
     "clean:all": "node scripts/clean.mjs --deps"
   },
